@@ -1,0 +1,37 @@
+#!/bin/bash
+# Runs a GTK 2 program with this GTK, without installing anything:
+#   file-picker/try PROGRAM [ARGUMENTS]
+# The first time, and after a change of the checked out commit, it builds GTK
+# in file-picker/build (some minutes). Uncommitted changes are not built.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+build=$here/build source=$here/build/source
+
+library() {
+    rm -rf "${build:?}/source"
+    mkdir -p "$source" "$build/lib"
+    git -C "$here/.." archive HEAD | tar -x -C "$source"
+    cd "$source"
+    sed -i '/AM_INIT_AUTOMAKE/s/]/ foreign]/' configure.ac
+    autoreconf -fi
+    CFLAGS="-O2 -Wno-error=implicit-int -Wno-error=incompatible-pointer-types" ./configure --prefix=/usr \
+        --libdir="$(pkg-config --variable=libdir gtk+-2.0)" --sysconfdir=/etc --localstatedir=/var --with-xinput=yes \
+        --disable-gtk-doc --disable-introspection
+    make -j"$(nproc)" -C gdk
+    make -j"$(nproc)" -C gtk
+    cp -L gtk/.libs/libgtk-x11-2.0.so.0 gdk/.libs/libgdk-x11-2.0.so.0 "$build/lib/"
+    cd "$here"
+}
+
+mkdir -p "$build"
+make -C "$here"
+commit=$(git -C "$here/.." rev-parse HEAD:gtk)
+if [ "$(cat "$build/built" 2>/dev/null)" != "$commit" ]; then
+    library
+    echo "$commit" > "$build/built"
+fi
+[ $# -gt 0 ] || { echo "Built. Now: file-picker/try PROGRAM"; exit 0; }
+
+export LD_LIBRARY_PATH=$build/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export GTK_QT_FILE_DIALOG_PROGRAM=$build/program/gtk-wine-file-dialog GTK_QT_FILE_DIALOG=${GTK_QT_FILE_DIALOG-1}
+exec "$@"
